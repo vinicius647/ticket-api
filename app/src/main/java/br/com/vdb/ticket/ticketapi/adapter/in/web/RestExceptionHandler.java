@@ -2,6 +2,7 @@ package br.com.vdb.ticket.ticketapi.adapter.in.web;
 
 import br.com.vdb.ticket.ticketapi.adapter.in.web.dto.ErrorResponseDto;
 import br.com.vdb.ticket.ticketapi.domain.exception.AuthenticationException;
+import br.com.vdb.ticket.ticketapi.domain.exception.ConcurrentTicketUpdateException;
 import br.com.vdb.ticket.ticketapi.domain.exception.CredentialException;
 import br.com.vdb.ticket.ticketapi.domain.exception.InvalidStatusChangeException;
 import br.com.vdb.ticket.ticketapi.domain.exception.ParsingTokenException;
@@ -40,11 +41,18 @@ public class RestExceptionHandler extends ResponseEntityExceptionHandler {
         return ResponseEntity.status(HttpStatus.BAD_REQUEST).body(error);
     }
 
+    @ExceptionHandler(ConcurrentTicketUpdateException.class)
+    @ResponseStatus(HttpStatus.CONFLICT)
+    public ResponseEntity<Object> handleConcurrentTicketUpdateException(ConcurrentTicketUpdateException ex) {
+        var error = new ErrorResponseDto(ex.getClass().getSimpleName(), ex.getMessage());
+        return ResponseEntity.status(HttpStatus.CONFLICT).body(error);
+    }
+
     @ExceptionHandler(ParsingTokenException.class)
-    @ResponseStatus(HttpStatus.INTERNAL_SERVER_ERROR)
+    @ResponseStatus(HttpStatus.UNAUTHORIZED)
     public ResponseEntity<Object> handleParsingTokenException(ParsingTokenException ex) {
         var error = new ErrorResponseDto(ex.getClass().getSimpleName(), ex.getMessage());
-        return ResponseEntity.status(HttpStatus.INTERNAL_SERVER_ERROR).body(error);
+        return ResponseEntity.status(HttpStatus.UNAUTHORIZED).body(error);
     }
 
     @Override

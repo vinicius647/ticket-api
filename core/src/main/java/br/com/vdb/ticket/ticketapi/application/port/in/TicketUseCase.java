@@ -14,22 +14,18 @@ public interface TicketUseCase {
 
     void updateTicket(UpdateTicketCommand command);
 
-    PageResult<Ticket> getTickets(TicketStatus status, LocalDateTime startDate, LocalDateTime endDate,
-                                  int page, int size, String userEmail);
-
-    void changeStatus(Long ticketId, TicketStatus newStatus);
+    PageResult<Ticket> getTickets(TicketFilter filter, int page, int size);
 
     /**
-     * Moves a ticket to IN_PROGRESS.
-     *
-     * @return false when the ticket's current status does not allow the transition
+     * Applies a client-requested transition. OPEN to IN_PROGRESS is rejected, since it belongs to the queue.
      */
-    boolean startProgress(Long ticketId);
+    Ticket changeStatus(Long ticketId, TicketStatus newStatus);
 
+    /**
+     * Counts tickets in each status, including statuses with no tickets. Both dates are optional.
+     */
     List<TicketSummary> getSummary(LocalDateTime startDate, LocalDateTime endDate);
 
     Ticket getTicketById(Long ticketId);
-
-    List<Ticket> getTop10PriorityOpenTickets();
 
 }

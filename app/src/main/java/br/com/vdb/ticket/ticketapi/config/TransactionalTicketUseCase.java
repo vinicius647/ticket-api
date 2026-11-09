@@ -1,6 +1,7 @@
 package br.com.vdb.ticket.ticketapi.config;
 
 import br.com.vdb.ticket.ticketapi.application.port.in.CreateTicketCommand;
+import br.com.vdb.ticket.ticketapi.application.port.in.TicketFilter;
 import br.com.vdb.ticket.ticketapi.application.port.in.TicketUseCase;
 import br.com.vdb.ticket.ticketapi.application.port.in.UpdateTicketCommand;
 import br.com.vdb.ticket.ticketapi.domain.model.PageResult;
@@ -32,21 +33,14 @@ public class TransactionalTicketUseCase implements TicketUseCase {
 
     @Transactional(readOnly = true)
     @Override
-    public PageResult<Ticket> getTickets(TicketStatus status, LocalDateTime startDate, LocalDateTime endDate,
-                                         int page, int size, String userEmail) {
-        return delegate.getTickets(status, startDate, endDate, page, size, userEmail);
+    public PageResult<Ticket> getTickets(TicketFilter filter, int page, int size) {
+        return delegate.getTickets(filter, page, size);
     }
 
     @Transactional
     @Override
-    public void changeStatus(Long ticketId, TicketStatus newStatus) {
-        delegate.changeStatus(ticketId, newStatus);
-    }
-
-    @Transactional
-    @Override
-    public boolean startProgress(Long ticketId) {
-        return delegate.startProgress(ticketId);
+    public Ticket changeStatus(Long ticketId, TicketStatus newStatus) {
+        return delegate.changeStatus(ticketId, newStatus);
     }
 
     @Transactional(readOnly = true)
@@ -59,12 +53,6 @@ public class TransactionalTicketUseCase implements TicketUseCase {
     @Override
     public Ticket getTicketById(Long ticketId) {
         return delegate.getTicketById(ticketId);
-    }
-
-    @Transactional(readOnly = true)
-    @Override
-    public List<Ticket> getTop10PriorityOpenTickets() {
-        return delegate.getTop10PriorityOpenTickets();
     }
 
 }

@@ -13,6 +13,11 @@ public class TicketConstant {
     public static final String INVALID_CREDENTIAL = "Invalid username or password.";
     public static final String AUTHENTICATION_FAILED = "Failed to authenticate user.";
     public static final String INVALID_STATUS_CHANGE = "Invalid status change from %s to %s";
+    public static final String START_PROGRESS_THROUGH_QUEUE =
+            "Tickets move to IN_PROGRESS only through the processing queue (POST /tickets/queue/next).";
+    public static final String TICKET_CONCURRENTLY_MODIFIED =
+            "The ticket was changed by another request. Reload it and try again.";
+    public static final String INVALID_PERIOD = "startDate must be before or equal to endDate.";
 
 
 }

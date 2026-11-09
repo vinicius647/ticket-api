@@ -1,16 +1,58 @@
 # Ticket API
 
-A Spring Boot REST API for creating tickets and managing their status lifecycle, secured with Keycloak (OpenID Connect) and built on a hexagonal architecture.
+A Spring Boot REST API for support tickets: it registers tickets, moves them through their status lifecycle with a prioritized processing queue, times out stale tickets and reports counts per status. It is secured with Keycloak (OpenID Connect) and built on a hexagonal architecture.
 
 ## Technologies
 
 - Java 25
 - Spring Boot 4.1, Spring Security (OAuth2 Resource Server), Spring Data JPA
 - PostgreSQL (prod) and H2 in memory (dev), with Flyway migrations
-- Apache Kafka
+- ShedLock for the scheduled timeout job
 - springdoc-openapi (Swagger UI)
-- ArchUnit
+- JUnit 5, Mockito, Testcontainers and ArchUnit
 - Docker and Docker Compose
+
+## Features
+
+| Requirement | Endpoint |
+| ----------- | -------- |
+| Register a ticket. The owner's email comes from the token | `POST /tickets` |
+| Change a ticket's status | `PUT /tickets/change-status` |
+| Move the next tickets from `OPEN` to `IN_PROGRESS` through the processing queue | `POST /tickets/queue/next` |
+| View the processing queue | `GET /tickets/queue` |
+| List tickets, with optional filters by status, owner email and creation period | `GET /tickets` |
+| Count tickets in each status | `GET /tickets/summary` |
+| Get or update a ticket | `GET /tickets/{id}`, `PUT /tickets` |
+| Get a token from Keycloak | `POST /auth/token` |
+
+`OPEN` tickets older than 24 hours are moved to `TIMED_OUT` by a scheduled job.
+
+## Ticket status lifecycle
+
+| From | To | How |
+| ---- | -- | --- |
+| `OPEN` | `IN_PROGRESS` | Only through the processing queue |
+| `OPEN` | `CANCELED` | `PUT /tickets/change-status` |
+| `OPEN` | `TIMED_OUT` | Only through the timeout job, after 24 hours |
+| `IN_PROGRESS` | `CLOSED`, `TIMED_OUT`, `CANCELED` | `PUT /tickets/change-status` |
+
+`CLOSED`, `CANCELED` and `TIMED_OUT` are final: the completion date is set and the ticket can't change anymore. Any other transition returns `400`.
+
+### Processing queue
+
+The queue holds every `OPEN` ticket, ordered by highest priority first and then by oldest creation date. `POST /tickets/queue/next?limit=n` takes up to `n` tickets (1 by default, at most 100) from the head of the queue, moves them to `IN_PROGRESS` and returns them. It returns `204` when the queue is empty.
+
+The queue is a PostgreSQL query using `SELECT ... FOR UPDATE SKIP LOCKED`, backed by an index in queue order. Each worker locks the tickets it takes, and concurrent workers skip those rows instead of waiting, so any number of workers or API instances can pull from the queue without taking the same ticket twice.
+
+## Consistency and scale
+
+The application is stateless, so it scales by running more instances behind a load balancer. The rules that keep state transitions correct under concurrency are:
+
+- **Optimistic locking:** every ticket has a version. A change based on an outdated copy fails with `409 Conflict` instead of overwriting the newer state, and the client can reload and retry.
+- **Row locks in the queue:** see [Processing queue](#processing-queue).
+- **Timeout job:** ShedLock ensures that only one instance runs it at a time. It updates tickets in batches of `ticket.timeout-batch-size`, each in its own transaction, so it never holds millions of row locks at once. It increments each ticket's version and only changes tickets that are still `OPEN`, so it can't overwrite a concurrent change, and a request holding an older copy can't undo the timeout.
+- **Indexes** cover the queue order, the timeout query and the listing filters (see the Flyway migrations).
+- **Pagination:** lists are paginated, with at most 100 items per page.
 
 ## Architecture
 
@@ -35,7 +77,6 @@ core  br.com.vdb.ticket.ticketapi
 app   br.com.vdb.ticket.ticketapi
 ├── adapter.in
 │   ├── web                REST controllers, DTOs, error handling
-│   ├── messaging          Kafka consumer
 │   └── scheduler          Ticket timeout job
 ├── adapter.out
 │   ├── persistence        JPA entity, repository and port implementation
@@ -47,12 +88,11 @@ Dependencies point inward: adapters use ports, and `core` knows nothing about ad
 
 `HexagonalArchitectureTest` enforces these rules with ArchUnit and runs as part of the build.
 
-## Profiles
+## Configuration
 
 | | `dev` (default) | `prod` |
 | - | --------------- | ------ |
 | Database | H2 in memory, data is lost on restart | PostgreSQL |
-| Kafka consumer | Disabled | Enabled |
 
 The `prod` profile requires these environment variables, which Docker Compose sets for you:
 
@@ -61,16 +101,23 @@ The `prod` profile requires these environment variables, which Docker Compose se
 | `DB_URL` | PostgreSQL JDBC URL |
 | `DB_USERNAME` | Database user |
 | `DB_PASSWORD` | Database password |
-| `KAFKA_BOOTSTRAP_SERVERS` | Kafka broker addresses |
 
-Both profiles issue and validate tokens through the Keycloak realm set in `KEYCLOAK_ISSUER_URI`, for example `https://keycloak.example.com/realms/code-challenge`. The token endpoint is derived from it. The token's `iss` claim must match this value exactly.
+These variables are optional in both profiles:
 
-| Run mode | Default when the variable is not set |
-| -------- | ------------------------------------- |
-| Dev mode | `http://localhost:8080/realms/code-challenge` |
-| Docker Compose | `http://host.docker.internal:8080/realms/code-challenge` |
+| Variable | Default | Description |
+| -------- | ------- | ----------- |
+| `KEYCLOAK_ISSUER_URI` | `https://web.vdbsoftware.com.br/realms/testrealm` | Keycloak realm that issues and validates tokens |
+| `KEYCLOAK_EMAIL_CLAIM` | `userEmail` | Token claim holding the user's email. The standard `email` claim is used when it is missing |
+| `TICKET_TIME_ZONE` | `America/Sao_Paulo` | Time zone of every stored and returned date |
 
-The API starts without Keycloak, but `POST /auth/token` and protected endpoints only work once the realm is reachable.
+The token endpoint is derived from `KEYCLOAK_ISSUER_URI`, and the token's `iss` claim must match it exactly. The API starts without Keycloak, but `POST /auth/token` and protected endpoints only work once the realm is reachable.
+
+### Keycloak client
+
+`POST /auth/token` uses the password grant with the client `ticket-client`. In Keycloak, that client needs:
+
+- **Client authentication** off, since the API sends no client secret.
+- **Direct access grants** on.
 
 ## Running
 
@@ -88,7 +135,7 @@ Requires JDK 25, with `JAVA_HOME` pointing to it. Use `mvnw.cmd` instead of `./m
 
 ### Full stack with Docker Compose
 
-Requires Docker. This builds both modules and starts the app in the `prod` profile with PostgreSQL and Kafka:
+Requires Docker. This builds both modules and starts the app in the `prod` profile with PostgreSQL:
 
 ```bash
 docker compose up -d --build
@@ -98,48 +145,39 @@ docker compose up -d --build
 | ------- | ---- | ----- |
 | `app` | 8181 | The API |
 | `postgres` | 5435 | Database |
-| `kafka` | 9092 | Broker, for clients on the host |
 | `core` | None | Builds the `core` library, then exits with code 0 |
 
 `core` is a library with no server, so its container exits as soon as it starts. Its image is the base for building `app`, which is why `app/Dockerfile` can only be built through Compose.
 
-## API documentation
+## Using the API
 
 With the app running:
 
 - Swagger UI: <http://localhost:8181/ticket-api/swagger-ui.html>
 - OpenAPI document: <http://localhost:8181/ticket-api/v3/api-docs>
 
-These pages are public and don't need a token.
+These pages are public and don't need a token. Every other endpoint, except `POST /auth/token`, requires a bearer token.
 
-To call protected endpoints from Swagger UI, get a token from `POST /auth/token`, select **Authorize**, and paste the `access_token`.
-
-Date-times use the format `yyyy-MM-dd'T'HH:mm:ss`.
-
-## Ticket status lifecycle
-
-- `OPEN` can move to `IN_PROGRESS` or `CANCELLED`.
-- `IN_PROGRESS` can move to `TIME_OUT`, `CANCELLED` or `CLOSED`.
-- Tickets in `TIME_OUT`, `CANCELLED` or `CLOSED` can't be changed.
-
-A scheduled job also moves `OPEN` tickets older than `ticket.open-ticket-timeout-hours` to `TIME_OUT`.
-
-## Kafka
-
-With the `prod` profile, the app consumes `in-progress-topic` and moves the given ticket to `IN_PROGRESS`. The message format is:
-
-```json
-{"ticketId": 1}
+```bash
+curl -X POST http://localhost:8181/ticket-api/auth/token -H "Content-Type: application/json" -d '{"username":"your-user","password":"your-password"}'
 ```
 
-Messages that can't be applied, such as invalid JSON or an unknown ticket, are logged and skipped.
+In Swagger UI, select **Authorize** and paste the `access_token` from the response.
 
-In dev mode, where there is no broker, `PUT /tickets/simulate-kafka-consumer` runs the same transition.
+Date-times use the format `yyyy-MM-dd'T'HH:mm:ss`.
 
 ## Tests
 
 ```bash
-./mvnw test
+./mvnw clean verify
 ```
 
-The tests run in the `dev` profile, so they need neither Docker nor PostgreSQL.
+| Tests | What they cover | Needs |
+| ----- | --------------- | ----- |
+| `core` unit tests | Status transitions, domain rules and use cases | Nothing |
+| `TicketControllerTest` | Endpoints, validation, security and error responses | Nothing |
+| `TicketApiApplicationTests` | Application startup and the queue on H2 | Nothing |
+| `HexagonalArchitectureTest` | Architecture rules | Nothing |
+| `TicketPostgresIT` | Queue order, concurrent workers, optimistic locking, timeout batches, filters and summary on a real PostgreSQL | Docker |
+
+`./mvnw test` runs everything except `TicketPostgresIT`, so it doesn't need Docker. `verify` also runs `TicketPostgresIT`, which starts PostgreSQL with Testcontainers.

@@ -4,20 +4,24 @@ public enum TicketStatus {
 
     OPEN,
     IN_PROGRESS,
-    TIME_OUT,
-    CANCELLED,
-    CLOSED;
+    CLOSED,
+    CANCELED,
+    TIMED_OUT;
 
+    /**
+     * Transitions a client may request. OPEN to IN_PROGRESS is only allowed through the processing queue, and OPEN
+     * to TIMED_OUT only through the timeout job.
+     */
     public boolean canTransitionTo(TicketStatus newStatus) {
         return switch (this) {
-            case OPEN -> newStatus == IN_PROGRESS || newStatus == CANCELLED;
-            case IN_PROGRESS -> newStatus == TIME_OUT || newStatus == CANCELLED || newStatus == CLOSED;
+            case OPEN -> newStatus == IN_PROGRESS || newStatus == CANCELED;
+            case IN_PROGRESS -> newStatus == CLOSED || newStatus == TIMED_OUT || newStatus == CANCELED;
             default -> false;
         };
     }
 
     public boolean isFinal() {
-        return this == CLOSED || this == CANCELLED || this == TIME_OUT;
+        return this == CLOSED || this == CANCELED || this == TIMED_OUT;
     }
 
 }

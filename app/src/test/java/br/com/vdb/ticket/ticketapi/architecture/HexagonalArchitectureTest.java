@@ -28,7 +28,6 @@ class HexagonalArchitectureTest {
             .domainServices("..application.port..")
             .applicationServices(USE_CASE_IMPLEMENTATIONS)
             .adapter("web", "..adapter.in.web..")
-            .adapter("messaging", "..adapter.in.messaging..")
             .adapter("scheduler", "..adapter.in.scheduler..")
             .adapter("persistence", "..adapter.out.persistence..")
             .adapter("keycloak", "..adapter.out.keycloak..")

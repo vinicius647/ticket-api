@@ -4,15 +4,12 @@ import br.com.vdb.ticket.ticketapi.domain.exception.InvalidStatusChangeException
 import br.com.vdb.ticket.ticketapi.domain.exception.TicketException;
 
 import java.time.LocalDateTime;
-import java.time.ZoneId;
 import java.util.Objects;
 
 import static br.com.vdb.ticket.ticketapi.domain.constants.TicketConstant.CHANGE_STATUS_NOT_ALLOWED;
 import static br.com.vdb.ticket.ticketapi.domain.constants.TicketConstant.TICKET_CANNOT_UPDATED;
 
 public class Ticket {
-
-    private static final ZoneId ZONE_ID = ZoneId.of("America/Sao_Paulo");
 
     private final Long id;
     private String name;
@@ -40,13 +37,13 @@ public class Ticket {
     /**
      * New tickets always start as OPEN and have no id until they are persisted.
      */
-    public static Ticket create(String name, String userEmail, String description, Integer priority) {
-        return new Ticket(null, name, userEmail, description, TicketStatus.OPEN, priority,
-                LocalDateTime.now(ZONE_ID), null, null);
+    public static Ticket create(String name, String userEmail, String description, Integer priority,
+                                LocalDateTime now) {
+        return new Ticket(null, name, userEmail, description, TicketStatus.OPEN, priority, now, null, null);
     }
 
     /**
-     * Applies the non-null values to this ticket. For changing the status, use {@link #changeStatus(TicketStatus)}.
+     * Applies the non-null values to this ticket. For changing the status, use {@link #changeStatus}.
      */
     public void update(String newName, String newDescription, TicketStatus requestedStatus, Integer newPriority) {
         assertNotCompleted();
@@ -66,7 +63,11 @@ public class Ticket {
         }
     }
 
-    public void changeStatus(TicketStatus newStatus) {
+    /**
+     * Applies one of the transitions allowed by {@link TicketStatus#canTransitionTo} and sets the completion date
+     * when the new status is final.
+     */
+    public void changeStatus(TicketStatus newStatus, LocalDateTime now) {
         assertNotCompleted();
 
         if (!status.canTransitionTo(newStatus)) {
@@ -76,7 +77,7 @@ public class Ticket {
         status = newStatus;
 
         if (newStatus.isFinal()) {
-            completedAt = LocalDateTime.now(ZONE_ID);
+            completedAt = now;
         }
     }
 

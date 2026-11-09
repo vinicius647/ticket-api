@@ -1,23 +1,26 @@
 package br.com.vdb.ticket.ticketapi.adapter.in.web;
 
 import br.com.vdb.ticket.ticketapi.adapter.in.web.dto.ChangeStatusDto;
-import br.com.vdb.ticket.ticketapi.adapter.in.web.dto.InProgressMessageDto;
 import br.com.vdb.ticket.ticketapi.adapter.in.web.dto.PageResponse;
 import br.com.vdb.ticket.ticketapi.adapter.in.web.dto.Summary;
 import br.com.vdb.ticket.ticketapi.adapter.in.web.dto.TicketRequestDto;
 import br.com.vdb.ticket.ticketapi.adapter.in.web.dto.TicketResponseDto;
 import br.com.vdb.ticket.ticketapi.adapter.in.web.mapper.TicketWebMapper;
+import br.com.vdb.ticket.ticketapi.application.port.in.TicketFilter;
+import br.com.vdb.ticket.ticketapi.application.port.in.TicketQueueUseCase;
 import br.com.vdb.ticket.ticketapi.application.port.in.TicketUseCase;
 import br.com.vdb.ticket.ticketapi.domain.exception.ParsingTokenException;
+import br.com.vdb.ticket.ticketapi.domain.model.PageResult;
+import br.com.vdb.ticket.ticketapi.domain.model.Ticket;
 import br.com.vdb.ticket.ticketapi.domain.model.TicketStatus;
 import io.swagger.v3.oas.annotations.Operation;
 import io.swagger.v3.oas.annotations.Parameter;
 import io.swagger.v3.oas.annotations.security.SecurityRequirement;
 import io.swagger.v3.oas.annotations.tags.Tag;
 import jakarta.validation.Valid;
-import jakarta.validation.constraints.NotNull;
-import lombok.RequiredArgsConstructor;
-import lombok.extern.slf4j.Slf4j;
+import jakarta.validation.constraints.Max;
+import jakarta.validation.constraints.Min;
+import org.springframework.beans.factory.annotation.Value;
 import org.springframework.http.HttpStatus;
 import org.springframework.http.ResponseEntity;
 import org.springframework.security.core.annotation.AuthenticationPrincipal;
@@ -38,16 +41,23 @@ import static br.com.vdb.ticket.ticketapi.domain.constants.TicketConstant.INVALI
 
 @Tag(name = "Tickets")
 @SecurityRequirement(name = "bearerAuth")
-@Slf4j
-@RequiredArgsConstructor
 @RestController
 @RequestMapping("/tickets")
 public class TicketController {
 
-    private static final String USER_EMAIL_CLAIM = "userEmail";
+    private static final String FALLBACK_EMAIL_CLAIM = "email";
     private static final TicketWebMapper mapper = TicketWebMapper.INSTANCE;
 
     private final TicketUseCase ticketUseCase;
+    private final TicketQueueUseCase ticketQueueUseCase;
+    private final String emailClaim;
+
+    public TicketController(TicketUseCase ticketUseCase, TicketQueueUseCase ticketQueueUseCase,
+                            @Value("${ticket.security.email-claim}") String emailClaim) {
+        this.ticketUseCase = ticketUseCase;
+        this.ticketQueueUseCase = ticketQueueUseCase;
+        this.emailClaim = emailClaim;
+    }
 
     @Operation(summary = "Create a ticket owned by the authenticated user")
     @PostMapping
@@ -71,25 +81,63 @@ public class TicketController {
         return ResponseEntity.ok(mapper.toResponseDto(ticket));
     }
 
-    @Operation(summary = "Count tickets by status in a period")
+    @Operation(summary = "List tickets, newest first",
+            description = "All filters are optional. The dates filter on the creation date.")
+    @GetMapping
+    public PageResponse<TicketResponseDto> getTickets(
+            @RequestParam(required = false) TicketStatus status,
+            @Parameter(description = "Email of the user who created the ticket")
+            @RequestParam(required = false) String userEmail,
+            @RequestParam(required = false) LocalDateTime startDate,
+            @RequestParam(required = false) LocalDateTime endDate,
+            @RequestParam(defaultValue = "0") @Min(0) int page,
+            @RequestParam(defaultValue = "20") @Min(1) @Max(100) int size
+    ) {
+        var filter = new TicketFilter(status, userEmail, startDate, endDate);
+        return toPageResponse(ticketUseCase.getTickets(filter, page, size));
+    }
+
+    @Operation(summary = "Change a ticket's status",
+            description = "Allowed: OPEN to CANCELED, and IN_PROGRESS to CLOSED, TIMED_OUT or CANCELED. "
+                    + "OPEN to IN_PROGRESS goes through POST /tickets/queue/next.")
+    @PutMapping("/change-status")
+    public ResponseEntity<TicketResponseDto> changeStatus(@RequestBody @Valid ChangeStatusDto request) {
+        var ticket = ticketUseCase.changeStatus(request.ticketId(), request.newStatus());
+        return ResponseEntity.ok(mapper.toResponseDto(ticket));
+    }
+
+    @Operation(summary = "Count tickets in each status",
+            description = "Every status is listed, including those with no tickets. "
+                    + "The optional dates filter on the creation date.")
     @GetMapping("/summary")
-    public ResponseEntity<List<Summary>> getSummary(@RequestParam(value = "startDate") LocalDateTime startDate,
-                                                    @RequestParam(value = "endDate", required = false) LocalDateTime endDate) {
+    public ResponseEntity<List<Summary>> getSummary(@RequestParam(required = false) LocalDateTime startDate,
+                                                    @RequestParam(required = false) LocalDateTime endDate) {
         var summary = ticketUseCase.getSummary(startDate, endDate);
         return ResponseEntity.ok(summary.stream().map(mapper::toSummary).toList());
     }
 
-    @Operation(summary = "List the authenticated user's tickets")
-    @GetMapping
-    public PageResponse<TicketResponseDto> getTickets(
-            @RequestParam(required = false) TicketStatus status,
-            @RequestParam @NotNull LocalDateTime startDate,
-            @RequestParam(required = false) LocalDateTime endDate,
-            @RequestParam(defaultValue = "0") int page,
-            @RequestParam(defaultValue = "20") int size,
-            @Parameter(hidden = true) @AuthenticationPrincipal Jwt jwt
-    ) {
-        var tickets = ticketUseCase.getTickets(status, startDate, endDate, page, size, getUserEmail(jwt));
+    @Operation(summary = "Take the next tickets from the processing queue",
+            description = "Moves up to limit OPEN tickets to IN_PROGRESS, highest priority first and then oldest. "
+                    + "Concurrent callers never receive the same ticket. Returns 204 when the queue is empty.")
+    @PostMapping("/queue/next")
+    public ResponseEntity<List<TicketResponseDto>> processNext(
+            @RequestParam(defaultValue = "1") @Min(1) @Max(100) int limit) {
+        var tickets = ticketQueueUseCase.processNext(limit);
+        if (tickets.isEmpty()) {
+            return ResponseEntity.noContent().build();
+        }
+        return ResponseEntity.ok(tickets.stream().map(mapper::toResponseDto).toList());
+    }
+
+    @Operation(summary = "View the processing queue in processing order")
+    @GetMapping("/queue")
+    public PageResponse<TicketResponseDto> getQueue(
+            @RequestParam(defaultValue = "0") @Min(0) int page,
+            @RequestParam(defaultValue = "20") @Min(1) @Max(100) int size) {
+        return toPageResponse(ticketQueueUseCase.getQueue(page, size));
+    }
+
+    private static PageResponse<TicketResponseDto> toPageResponse(PageResult<Ticket> tickets) {
         return new PageResponse<>(
                 tickets.content().stream().map(mapper::toResponseDto).toList(),
                 tickets.page(),
@@ -101,35 +149,11 @@ public class TicketController {
         );
     }
 
-    @Operation(summary = "Change a ticket's status")
-    @PutMapping("/change-status")
-    public ResponseEntity<Void> changeStatus(@RequestBody @Valid ChangeStatusDto request) {
-        ticketUseCase.changeStatus(request.ticketId(), request.newStatus());
-        return ResponseEntity.ok().build();
-    }
-
-    /**
-     * Lets the in-progress flow run without a Kafka broker, which is the case in the dev profile.
-     * It does the same as InProgressKafkaConsumer.
-     */
-    @Operation(summary = "Simulate an in-progress Kafka message")
-    @PutMapping("/simulate-kafka-consumer")
-    public ResponseEntity<Void> simulateKafkaConsumer(@RequestBody @Valid InProgressMessageDto message) {
-        if (!ticketUseCase.startProgress(message.ticketId())) {
-            log.error("Ticket {} cannot be moved to IN_PROGRESS", message.ticketId());
-        }
-        return ResponseEntity.ok().build();
-    }
-
-    @Operation(summary = "List the 10 highest priority open tickets")
-    @GetMapping("/top10-priority-open")
-    public ResponseEntity<List<TicketResponseDto>> getTop10PriorityOpenTickets() {
-        var tickets = ticketUseCase.getTop10PriorityOpenTickets();
-        return ResponseEntity.ok().body(tickets.stream().map(mapper::toResponseDto).toList());
-    }
-
     private String getUserEmail(Jwt jwt) {
-        var userEmail = jwt.getClaimAsString(USER_EMAIL_CLAIM);
+        var userEmail = jwt.getClaimAsString(emailClaim);
+        if (userEmail == null) {
+            userEmail = jwt.getClaimAsString(FALLBACK_EMAIL_CLAIM);
+        }
         if (userEmail == null) {
             throw new ParsingTokenException(INVALID_TOKEN);
         }

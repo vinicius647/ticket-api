@@ -25,12 +25,6 @@ spring:
     format:
       date-time: "yyyy-MM-dd'T'HH:mm:ss"
       date: "yyyy-MM-dd"
-  kafka:
-    consumer:
-      group-id: ticket-api
-      auto-offset-reset: earliest
-      key-deserializer: org.apache.kafka.common.serialization.StringDeserializer
-      value-deserializer: org.apache.kafka.common.serialization.StringDeserializer
   security:
     oauth2:
       resourceserver:
@@ -38,17 +32,19 @@ spring:
           issuer-uri: ${keycloak.issuer-uri}
 
 keycloak:
-  issuer-uri: ${KEYCLOAK_ISSUER_URI:http://localhost:8080/realms/code-challenge}
+  issuer-uri: ${KEYCLOAK_ISSUER_URI:https://web.vdbsoftware.com.br/realms/testrealm}
 
 ticket:
+  # Time zone of the stored dates and of the dates in requests and responses
+  time-zone: ${TICKET_TIME_ZONE:America/Sao_Paulo}
   open-ticket-timeout-hours: 24
   check-ticket-timeout-interval-minutes: 5
-  kafka:
-    enabled: false
-    in-progress-topic: in-progress-topic
-
+  timeout-batch-size: 1000
+  security:
+    # Token claim holding the user's email. The standard "email" claim is used when this one is missing.
+    email-claim: ${KEYCLOAK_EMAIL_CLAIM:userEmail}
 
 token:
   url: ${keycloak.issuer-uri}/protocol/openid-connect/token
-  client-id: orchestrator
+  client-id: ticket-client
   grant-type: password
