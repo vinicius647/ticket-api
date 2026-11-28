@@ -93,6 +93,14 @@ class KeycloakTokenAdapterTest {
     }
 
     @Test
+    void failsWhenKeycloakAnswersWithoutABody() {
+        keycloak.expect(once(), requestTo(tokenUrl)).andRespond(withSuccess());
+
+        assertThatThrownBy(() -> adapter.getToken("user", "password")).isInstanceOf(AuthenticationException.class);
+        keycloak.verify();
+    }
+
+    @Test
     void doesNotRetryOtherClientErrors() {
         keycloak.expect(once(), requestTo(tokenUrl)).andRespond(withStatus(HttpStatus.BAD_REQUEST));
 

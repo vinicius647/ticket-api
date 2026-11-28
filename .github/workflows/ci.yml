@@ -20,5 +20,15 @@ jobs:
       - name: Build and test
         run: sh ./mvnw -B verify
 
+      - name: Upload coverage reports
+        if: always()
+        uses: actions/upload-artifact@v4
+        with:
+          name: coverage-reports
+          path: |
+            core/target/site/jacoco
+            app/target/site/jacoco
+          if-no-files-found: ignore
+
       - name: Build Docker images
         run: docker compose build

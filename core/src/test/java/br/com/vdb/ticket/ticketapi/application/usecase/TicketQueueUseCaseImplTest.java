@@ -1,6 +1,7 @@
 package br.com.vdb.ticket.ticketapi.application.usecase;
 
 import br.com.vdb.ticket.ticketapi.application.port.out.TicketRepositoryPort;
+import br.com.vdb.ticket.ticketapi.domain.model.PageResult;
 import br.com.vdb.ticket.ticketapi.domain.model.Ticket;
 import br.com.vdb.ticket.ticketapi.domain.model.TicketStatus;
 import org.junit.jupiter.api.BeforeEach;
@@ -33,6 +34,23 @@ class TicketQueueUseCaseImplTest {
     @BeforeEach
     void setUp() {
         useCase = new TicketQueueUseCaseImpl(repository, Clock.fixed(NOW.toInstant(ZoneOffset.UTC), ZoneOffset.UTC));
+    }
+
+    @Test
+    void getQueueReturnsTheRepositoryPage() {
+        var page = new PageResult<Ticket>(List.of(), 1, 10, 0, 0, false, true);
+        when(repository.findQueue(1, 10)).thenReturn(page);
+
+        var queue = useCase.getQueue(1, 10);
+
+        assertThat(queue).isEqualTo(page);
+        assertThat(queue.page()).isEqualTo(1);
+        assertThat(queue.size()).isEqualTo(10);
+        assertThat(queue.content()).isEmpty();
+        assertThat(queue.totalElements()).isZero();
+        assertThat(queue.totalPages()).isZero();
+        assertThat(queue.first()).isFalse();
+        assertThat(queue.last()).isTrue();
     }
 
     @Test

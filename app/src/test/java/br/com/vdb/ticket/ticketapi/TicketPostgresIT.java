@@ -198,7 +198,9 @@ class TicketPostgresIT {
                 new TicketSummary(TicketStatus.CANCELED, 0L),
                 new TicketSummary(TicketStatus.TIMED_OUT, 0L));
         assertThat(ticketUseCase.getSummary(now.minusDays(1), null))
-                .contains(new TicketSummary(TicketStatus.OPEN, 1L));
+                .contains(new TicketSummary(TicketStatus.OPEN, 1L), new TicketSummary(TicketStatus.CLOSED, 1L));
+        assertThat(ticketUseCase.getSummary(null, now.minusDays(1)))
+                .contains(new TicketSummary(TicketStatus.OPEN, 1L), new TicketSummary(TicketStatus.CLOSED, 0L));
     }
 
     private List<Long> ids(TicketFilter filter) {
