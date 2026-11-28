@@ -7,6 +7,8 @@ import br.com.vdb.ticket.ticketapi.domain.exception.CredentialException;
 import br.com.vdb.ticket.ticketapi.domain.exception.InvalidStatusChangeException;
 import br.com.vdb.ticket.ticketapi.domain.exception.ParsingTokenException;
 import br.com.vdb.ticket.ticketapi.domain.exception.TicketException;
+import io.github.resilience4j.bulkhead.BulkheadFullException;
+import io.github.resilience4j.ratelimiter.RequestNotPermitted;
 import jakarta.annotation.Nullable;
 import org.springframework.http.HttpHeaders;
 import org.springframework.http.HttpStatus;
@@ -23,6 +25,9 @@ import org.springframework.web.servlet.mvc.method.annotation.ResponseEntityExcep
 
 import java.util.HashMap;
 import java.util.Map;
+
+import static br.com.vdb.ticket.ticketapi.domain.constants.TicketConstant.SERVICE_BUSY;
+import static br.com.vdb.ticket.ticketapi.domain.constants.TicketConstant.TOO_MANY_REQUESTS;
 
 @ControllerAdvice
 public class RestExceptionHandler extends ResponseEntityExceptionHandler {
@@ -46,6 +51,18 @@ public class RestExceptionHandler extends ResponseEntityExceptionHandler {
     public ResponseEntity<Object> handleConcurrentTicketUpdateException(ConcurrentTicketUpdateException ex) {
         var error = new ErrorResponseDto(ex.getClass().getSimpleName(), ex.getMessage());
         return ResponseEntity.status(HttpStatus.CONFLICT).body(error);
+    }
+
+    @ExceptionHandler(RequestNotPermitted.class)
+    public ResponseEntity<Object> handleRequestNotPermitted(RequestNotPermitted ex) {
+        var error = new ErrorResponseDto("TooManyRequestsException", TOO_MANY_REQUESTS);
+        return ResponseEntity.status(HttpStatus.TOO_MANY_REQUESTS).header(HttpHeaders.RETRY_AFTER, "1").body(error);
+    }
+
+    @ExceptionHandler(BulkheadFullException.class)
+    public ResponseEntity<Object> handleBulkheadFull(BulkheadFullException ex) {
+        var error = new ErrorResponseDto("ServiceBusyException", SERVICE_BUSY);
+        return ResponseEntity.status(HttpStatus.SERVICE_UNAVAILABLE).header(HttpHeaders.RETRY_AFTER, "1").body(error);
     }
 
     @ExceptionHandler(ParsingTokenException.class)

@@ -4,7 +4,10 @@ import br.com.vdb.ticket.ticketapi.application.port.out.TokenProviderPort;
 import br.com.vdb.ticket.ticketapi.domain.exception.AuthenticationException;
 import br.com.vdb.ticket.ticketapi.domain.exception.CredentialException;
 import br.com.vdb.ticket.ticketapi.domain.model.AuthToken;
+import io.github.resilience4j.retry.Retry;
+import io.github.resilience4j.retry.RetryRegistry;
 import lombok.extern.slf4j.Slf4j;
+import org.springframework.beans.factory.annotation.Qualifier;
 import org.springframework.beans.factory.annotation.Value;
 import org.springframework.http.HttpEntity;
 import org.springframework.http.HttpHeaders;
@@ -18,18 +21,35 @@ import org.springframework.web.client.RestTemplate;
 import static br.com.vdb.ticket.ticketapi.domain.constants.TicketConstant.AUTHENTICATION_FAILED;
 import static br.com.vdb.ticket.ticketapi.domain.constants.TicketConstant.INVALID_CREDENTIAL;
 
+/**
+ * Gets tokens from the Keycloak token endpoint. Transient failures (5xx responses, timeouts and connection errors)
+ * are retried by the "keycloak" Resilience4j retry; client errors such as invalid credentials fail at once.
+ */
 @Slf4j
 @Component
 public class KeycloakTokenAdapter implements TokenProviderPort {
 
-    private final RestTemplate restTemplate = new RestTemplate();
+    static final String RETRY_NAME = "keycloak";
 
-    @Value("${token.url}")
-    private String tokenServiceUrl;
-    @Value("${token.client-id}")
-    private String clientId;
-    @Value("${token.grant-type}")
-    private String grantType;
+    private final RestTemplate restTemplate;
+    private final Retry retry;
+    private final String tokenServiceUrl;
+    private final String clientId;
+    private final String grantType;
+
+    public KeycloakTokenAdapter(@Qualifier("keycloakRestTemplate") RestTemplate restTemplate,
+                                RetryRegistry retryRegistry,
+                                @Value("${token.url}") String tokenServiceUrl,
+                                @Value("${token.client-id}") String clientId,
+                                @Value("${token.grant-type}") String grantType) {
+        this.restTemplate = restTemplate;
+        this.retry = retryRegistry.retry(RETRY_NAME);
+        this.tokenServiceUrl = tokenServiceUrl;
+        this.clientId = clientId;
+        this.grantType = grantType;
+        retry.getEventPublisher().onRetry(event -> log.warn("Keycloak token request failed, retry {}: {}",
+                event.getNumberOfRetryAttempts(), String.valueOf(event.getLastThrowable())));
+    }
 
     @Override
     public AuthToken getToken(String username, String password) {
@@ -46,7 +66,11 @@ public class KeycloakTokenAdapter implements TokenProviderPort {
         var request = new HttpEntity<>(body, headers);
 
         try {
-            var response = restTemplate.postForObject(tokenServiceUrl, request, KeycloakTokenResponse.class);
+            var response = retry.executeSupplier(
+                    () -> restTemplate.postForObject(tokenServiceUrl, request, KeycloakTokenResponse.class));
+            if (response == null) {
+                throw new AuthenticationException(AUTHENTICATION_FAILED);
+            }
             return new AuthToken(response.accessToken(), response.refreshToken(), response.tokenType(), response.expiresIn());
         } catch (HttpClientErrorException.Unauthorized ex) {
             log.error("Unauthorized access when trying to get token for user: {}", username);
