@@ -5,7 +5,9 @@ import br.com.vdb.ticket.ticketapi.application.port.in.TicketFilter;
 import br.com.vdb.ticket.ticketapi.application.port.in.TicketQueueUseCase;
 import br.com.vdb.ticket.ticketapi.application.port.in.TicketUseCase;
 import br.com.vdb.ticket.ticketapi.config.SecurityConfig;
+import br.com.vdb.ticket.ticketapi.application.port.in.UpdateTicketCommand;
 import br.com.vdb.ticket.ticketapi.domain.exception.ConcurrentTicketUpdateException;
+import br.com.vdb.ticket.ticketapi.domain.exception.InvalidStatusChangeException;
 import br.com.vdb.ticket.ticketapi.domain.exception.TicketException;
 import br.com.vdb.ticket.ticketapi.domain.model.Ticket;
 import br.com.vdb.ticket.ticketapi.domain.model.TicketStatus;
@@ -23,6 +25,8 @@ import java.time.LocalDateTime;
 import java.util.List;
 
 import static br.com.vdb.ticket.ticketapi.domain.constants.TicketConstant.START_PROGRESS_THROUGH_QUEUE;
+import static br.com.vdb.ticket.ticketapi.domain.constants.TicketConstant.TICKET_NOT_FOUND;
+import static org.springframework.test.web.servlet.request.MockMvcRequestBuilders.delete;
 import static org.mockito.ArgumentMatchers.any;
 import static org.mockito.ArgumentMatchers.eq;
 import static org.mockito.Mockito.verify;
@@ -202,6 +206,68 @@ class TicketControllerTest {
                 .andExpect(jsonPath("$[0].status").value("OPEN"))
                 .andExpect(jsonPath("$[0].count").value(3))
                 .andExpect(jsonPath("$[1].count").value(0));
+    }
+
+    @Test
+    void updateTicketPassesTheCommandToTheUseCase() throws Exception {
+        mockMvc.perform(put("/tickets")
+                        .with(jwt())
+                        .contentType(MediaType.APPLICATION_JSON)
+                        .content("{\"id\": 1, \"name\": \"VPN\", \"description\": \"Still failing\", \"priority\": 7}"))
+                .andExpect(status().isOk());
+
+        verify(ticketUseCase).updateTicket(new UpdateTicketCommand(1L, "VPN", "Still failing", null, 7));
+    }
+
+    @Test
+    void getTicketByIdReturnsTheTicket() throws Exception {
+        when(ticketUseCase.getTicketById(1L)).thenReturn(ticket(TicketStatus.CLOSED));
+
+        mockMvc.perform(get("/tickets/1").with(jwt()))
+                .andExpect(status().isOk())
+                .andExpect(jsonPath("$.id").value(1))
+                .andExpect(jsonPath("$.status").value("CLOSED"))
+                .andExpect(jsonPath("$.completedAt").value("2026-03-01T10:30:15"));
+    }
+
+    @Test
+    void getTicketByIdReturnsBadRequestWhenItDoesNotExist() throws Exception {
+        when(ticketUseCase.getTicketById(99L)).thenThrow(new TicketException(TICKET_NOT_FOUND));
+
+        mockMvc.perform(get("/tickets/99").with(jwt()))
+                .andExpect(status().isBadRequest())
+                .andExpect(jsonPath("$.message").value(TICKET_NOT_FOUND));
+    }
+
+    @Test
+    void changeStatusReturnsBadRequestForAnInvalidTransition() throws Exception {
+        when(ticketUseCase.changeStatus(1L, TicketStatus.OPEN))
+                .thenThrow(new InvalidStatusChangeException(TicketStatus.CLOSED, TicketStatus.OPEN));
+
+        mockMvc.perform(put("/tickets/change-status")
+                        .with(jwt())
+                        .contentType(MediaType.APPLICATION_JSON)
+                        .content("{\"ticketId\": 1, \"newStatus\": \"OPEN\"}"))
+                .andExpect(status().isBadRequest())
+                .andExpect(jsonPath("$.title").value("InvalidStatusChangeException"))
+                .andExpect(jsonPath("$.message").value("Invalid status change from CLOSED to OPEN"));
+    }
+
+    @Test
+    void malformedJsonReturnsBadRequest() throws Exception {
+        mockMvc.perform(post("/tickets")
+                        .with(jwt())
+                        .contentType(MediaType.APPLICATION_JSON)
+                        .content("{\"name\": "))
+                .andExpect(status().isBadRequest())
+                .andExpect(jsonPath("$.title").value("JsonParseException"));
+    }
+
+    @Test
+    void otherSpringErrorsUseTheStandardErrorBody() throws Exception {
+        mockMvc.perform(delete("/tickets").with(jwt()))
+                .andExpect(status().isMethodNotAllowed())
+                .andExpect(jsonPath("$.title").value("InternalErrorException"));
     }
 
     private static Ticket ticket(TicketStatus status) {

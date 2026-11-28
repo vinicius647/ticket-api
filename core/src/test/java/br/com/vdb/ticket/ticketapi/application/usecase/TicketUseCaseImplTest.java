@@ -142,6 +142,38 @@ class TicketUseCaseImplTest {
                 new TicketSummary(TicketStatus.TIMED_OUT, 0L));
     }
 
+    @Test
+    void changeStatusCancelsAnOpenTicket() {
+        when(repository.findById(1L)).thenReturn(Optional.of(ticket(TicketStatus.OPEN)));
+        when(repository.save(any())).thenAnswer(invocation -> invocation.getArgument(0));
+
+        var ticket = useCase.changeStatus(1L, TicketStatus.CANCELED);
+
+        assertThat(ticket.getStatus()).isEqualTo(TicketStatus.CANCELED);
+        assertThat(ticket.getCompletedAt()).isEqualTo(NOW);
+    }
+
+    @Test
+    void getSummaryAcceptsOpenEndedAndClosedPeriods() {
+        var start = NOW.minusDays(7);
+
+        useCase.getSummary(start, null);
+        useCase.getSummary(start, NOW);
+        useCase.getSummary(NOW, NOW);
+
+        verify(repository).countByStatus(start, null);
+        verify(repository).countByStatus(start, NOW);
+        verify(repository).countByStatus(NOW, NOW);
+    }
+
+    @Test
+    void getSummaryRejectsAnInvertedPeriod() {
+        assertThatThrownBy(() -> useCase.getSummary(NOW, NOW.minusSeconds(1)))
+                .isInstanceOf(TicketException.class)
+                .hasMessage(INVALID_PERIOD);
+        verify(repository, never()).countByStatus(any(), any());
+    }
+
     private static Ticket ticket(TicketStatus status) {
         return new Ticket(1L, "VPN", "user@test.com", "Cannot connect", status, 5,
                 LocalDateTime.ofInstant(Instant.parse("2026-03-01T08:00:00Z"), ZoneOffset.UTC), null, 0L);

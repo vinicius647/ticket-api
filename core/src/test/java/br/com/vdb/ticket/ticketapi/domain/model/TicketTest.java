@@ -90,6 +90,33 @@ class TicketTest {
                 .hasMessage(CHANGE_STATUS_NOT_ALLOWED);
     }
 
+    @Test
+    void updateKeepsThePriorityWhenItIsNotSent() {
+        var ticket = inProgress();
+
+        ticket.update("Printer 2", null, null, null);
+
+        assertThat(ticket.getName()).isEqualTo("Printer 2");
+        assertThat(ticket.getDescription()).isEqualTo("Out of paper");
+        assertThat(ticket.getPriority()).isEqualTo(3);
+        assertThat(ticket.getVersion()).isEqualTo(1L);
+    }
+
+    @Test
+    void ticketsAreEqualWhenTheyHaveTheSameId() {
+        var ticket = inProgress();
+        var sameId = new Ticket(1L, "Other", "other@test.com", "Other", TicketStatus.OPEN, 1, NOW, null, 0L);
+        var otherId = new Ticket(2L, "Printer", "user@test.com", "Out of paper", TicketStatus.IN_PROGRESS, 3, NOW,
+                null, 1L);
+
+        assertThat(ticket).isEqualTo(ticket);
+        assertThat(ticket).isEqualTo(sameId);
+        assertThat(ticket).hasSameHashCodeAs(sameId);
+        assertThat(ticket).isNotEqualTo(otherId);
+        assertThat(ticket).isNotEqualTo(null);
+        assertThat(ticket).isNotEqualTo("Printer");
+    }
+
     private static Ticket inProgress() {
         return new Ticket(1L, "Printer", "user@test.com", "Out of paper", TicketStatus.IN_PROGRESS, 3, NOW,
                 null, 1L);

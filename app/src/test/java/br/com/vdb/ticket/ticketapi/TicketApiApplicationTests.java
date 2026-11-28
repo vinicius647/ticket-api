@@ -3,6 +3,7 @@ package br.com.vdb.ticket.ticketapi;
 import br.com.vdb.ticket.ticketapi.application.port.in.CreateTicketCommand;
 import br.com.vdb.ticket.ticketapi.application.port.in.TicketQueueUseCase;
 import br.com.vdb.ticket.ticketapi.application.port.in.TicketUseCase;
+import br.com.vdb.ticket.ticketapi.application.port.in.UpdateTicketCommand;
 import br.com.vdb.ticket.ticketapi.domain.model.Ticket;
 import br.com.vdb.ticket.ticketapi.domain.model.TicketStatus;
 import org.junit.jupiter.api.Test;
@@ -37,6 +38,19 @@ class TicketApiApplicationTests {
         assertThat(taken).extracting(Ticket::getId).containsExactly(high.getId());
         assertThat(ticketUseCase.getTicketById(high.getId()).getStatus()).isEqualTo(TicketStatus.IN_PROGRESS);
         assertThat(ticketUseCase.getTicketById(low.getId()).getStatus()).isEqualTo(TicketStatus.OPEN);
+    }
+
+    @Test
+    void updateKeepsTheFieldsThatAreNotSent() {
+        var ticket = ticketUseCase.createTicket(new CreateTicketCommand("vpn", "description", 1), "user@test.com");
+
+        ticketUseCase.updateTicket(new UpdateTicketCommand(ticket.getId(), "vpn renamed", null, null, 4));
+
+        var updated = ticketUseCase.getTicketById(ticket.getId());
+        assertThat(updated.getName()).isEqualTo("vpn renamed");
+        assertThat(updated.getDescription()).isEqualTo("description");
+        assertThat(updated.getPriority()).isEqualTo(4);
+        assertThat(updated.getVersion()).isEqualTo(ticket.getVersion() + 1);
     }
 
 }
