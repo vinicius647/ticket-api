@@ -13,6 +13,8 @@ import br.com.vdb.ticket.ticketapi.domain.exception.ParsingTokenException;
 import br.com.vdb.ticket.ticketapi.domain.model.PageResult;
 import br.com.vdb.ticket.ticketapi.domain.model.Ticket;
 import br.com.vdb.ticket.ticketapi.domain.model.TicketStatus;
+import io.github.resilience4j.bulkhead.annotation.Bulkhead;
+import io.github.resilience4j.ratelimiter.annotation.RateLimiter;
 import io.swagger.v3.oas.annotations.Operation;
 import io.swagger.v3.oas.annotations.Parameter;
 import io.swagger.v3.oas.annotations.security.SecurityRequirement;
@@ -39,12 +41,19 @@ import java.util.List;
 
 import static br.com.vdb.ticket.ticketapi.domain.constants.TicketConstant.INVALID_TOKEN;
 
+/**
+ * Every endpoint shares the "tickets" rate limiter and bulkhead (see resilience4j in application.yml). A request over
+ * the rate limit gets 429, and one over the concurrency limit gets 503 (see RestExceptionHandler).
+ */
 @Tag(name = "Tickets")
 @SecurityRequirement(name = "bearerAuth")
+@RateLimiter(name = TicketController.RESILIENCE_NAME)
+@Bulkhead(name = TicketController.RESILIENCE_NAME)
 @RestController
 @RequestMapping("/tickets")
 public class TicketController {
 
+    static final String RESILIENCE_NAME = "tickets";
     private static final String FALLBACK_EMAIL_CLAIM = "email";
     private static final TicketWebMapper mapper = TicketWebMapper.INSTANCE;
 

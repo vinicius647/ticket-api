@@ -48,3 +48,42 @@ token:
   url: ${keycloak.issuer-uri}/protocol/openid-connect/token
   client-id: ticket-client
   grant-type: password
+  connect-timeout: 2s
+  read-timeout: 5s
+
+resilience4j:
+  retry:
+    instances:
+      # Token requests to Keycloak. Only transient failures are retried; a 4xx response such as invalid
+      # credentials fails at once. Waits 500ms, then 1s between the 3 attempts.
+      keycloak:
+        max-attempts: 3
+        wait-duration: 500ms
+        enable-exponential-backoff: true
+        exponential-backoff-multiplier: 2
+        retry-exceptions:
+          - org.springframework.web.client.HttpServerErrorException
+          - org.springframework.web.client.ResourceAccessException
+  ratelimiter:
+    instances:
+      # Shared by every TicketController endpoint, per application instance. Excess requests get 429 at once.
+      tickets:
+        limit-for-period: 100
+        limit-refresh-period: 1s
+        timeout-duration: 0s
+      # POST /auth/token. Much stricter, to slow down repeated password guessing.
+      auth:
+        limit-for-period: 5
+        limit-refresh-period: 1s
+        timeout-duration: 0s
+  bulkhead:
+    instances:
+      # Maximum TicketController requests running at the same time, per application instance. Excess requests
+      # get 503 at once instead of queuing for a request thread or a database connection.
+      tickets:
+        max-concurrent-calls: 50
+        max-wait-duration: 0s
+      # POST /auth/token. Each login can wait on Keycloak, including its retries, so few may run at once.
+      auth:
+        max-concurrent-calls: 5
+        max-wait-duration: 0s

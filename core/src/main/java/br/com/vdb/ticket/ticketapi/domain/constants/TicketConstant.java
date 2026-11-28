@@ -18,6 +18,8 @@ public class TicketConstant {
     public static final String TICKET_CONCURRENTLY_MODIFIED =
             "The ticket was changed by another request. Reload it and try again.";
     public static final String INVALID_PERIOD = "startDate must be before or equal to endDate.";
+    public static final String TOO_MANY_REQUESTS = "Too many requests. Wait a moment and try again.";
+    public static final String SERVICE_BUSY = "The service is handling too many requests. Try again shortly.";
 
 
 }

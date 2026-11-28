@@ -8,6 +8,7 @@ A Spring Boot REST API for support tickets: it registers tickets, moves them thr
 - Spring Boot 4.1, Spring Security (OAuth2 Resource Server), Spring Data JPA
 - PostgreSQL (prod) and H2 in memory (dev), with Flyway migrations
 - ShedLock for the scheduled timeout job
+- Resilience4j for retry, rate limiting and bulkhead
 - springdoc-openapi (Swagger UI)
 - JUnit 5, Mockito, Testcontainers and ArchUnit
 - Docker and Docker Compose
@@ -53,6 +54,22 @@ The application is stateless, so it scales by running more instances behind a lo
 - **Timeout job:** ShedLock ensures that only one instance runs it at a time. It updates tickets in batches of `ticket.timeout-batch-size`, each in its own transaction, so it never holds millions of row locks at once. It increments each ticket's version and only changes tickets that are still `OPEN`, so it can't overwrite a concurrent change, and a request holding an older copy can't undo the timeout.
 - **Indexes** cover the queue order, the timeout query and the listing filters (see the Flyway migrations).
 - **Pagination:** lists are paginated, with at most 100 items per page.
+
+### Resilience
+
+Resilience4j protects the API and its calls to Keycloak. Its settings are under `resilience4j` in `application.yml`.
+
+| Where | Pattern | Default | When it triggers |
+| ----- | ------- | ------- | ---------------- |
+| Keycloak token request (`POST /auth/token`) | Retry `keycloak` | 3 attempts, waiting 500ms and then 1s | 5xx responses, connection errors and timeouts (2s to connect, 5s to read). A 4xx response, such as invalid credentials, fails at once |
+| Every `/tickets` endpoint | Rate limiter `tickets` | 100 requests per second | Excess requests get `429 Too Many Requests` at once |
+| Every `/tickets` endpoint | Bulkhead `tickets` | 50 concurrent requests | Excess requests get `503 Service Unavailable` at once |
+| `POST /auth/token` | Rate limiter `auth` | 5 requests per second | Excess requests get `429` at once, which slows down repeated password guessing |
+| `POST /auth/token` | Bulkhead `auth` | 5 concurrent requests | Excess requests get `503` at once, so logins waiting on Keycloak can't tie up the server |
+
+The `429` and `503` responses carry a `Retry-After: 1` header. Each limit is shared by all users of its endpoints, and each application instance has its own, so the total capacity grows with the number of instances.
+
+These limits are global, not per user or IP address: they cap the guessing rate, but an attacker who hits the `auth` limit also delays other users' logins. To lock out an account after repeated wrong passwords, also enable **Brute Force Detection** in the Keycloak realm settings (**Realm settings → Security defenses**).
 
 ## Architecture
 
@@ -177,6 +194,8 @@ Date-times use the format `yyyy-MM-dd'T'HH:mm:ss`.
 | `core` unit tests | Status transitions, domain rules and use cases | Nothing |
 | `TicketControllerTest` | Endpoints, validation, security and error responses | Nothing |
 | `TicketApiApplicationTests` | Application startup and the queue on H2 | Nothing |
+| `KeycloakTokenAdapterTest` | Retry of the token request against a mocked Keycloak | Nothing |
+| `TicketControllerRateLimiterTest`, `TicketControllerBulkheadTest`, `AuthenticationControllerResilienceTest` | `429` and `503` responses from the rate limiters and the bulkheads | Nothing |
 | `HexagonalArchitectureTest` | Architecture rules | Nothing |
 | `TicketPostgresIT` | Queue order, concurrent workers, optimistic locking, timeout batches, filters and summary on a real PostgreSQL | Docker |
 
